@@ -32,7 +32,7 @@
 
 - **✍️ You edit the document, not the source.** Markdown markers stay hidden; headings, lists, tables and quotes are real elements. Put the caret in a table cell and fix the cell, not a row of pipes.
 - **💬 Quote straight into the chat.** Select any text, hit **Quote** in the toolbar, and a Markdown blockquote — with the file path on top — is appended to the composer draft. No retyping, no "the third bullet under section 2".
-- **📄 Export a real PDF.** **PDF** in the toolbar (or `⌘P`) turns the open document into an A4 `.pdf`, writes it **next to the file** and opens it in the sidebar so you can check the result — no print dialog, no download prompt, no "Save as PDF" detour. The document is re-laid out at page width first, so text is a normal size instead of a sidebar-width strip, and pages break on blank rows so a line of text is never sliced in half.
+- **📄 Export a real PDF, with real text.** **PDF** in the toolbar (or `⌘P`) writes an A4 `.pdf` **next to the document** and opens it in the sidebar — no print dialog, no download prompt. Headings, paragraphs, lists, tables and code stay **selectable, searchable text** with embedded fonts; formulas, diagrams and photos are embedded as crisp images. Text is laid out at page width first, so it's a normal size instead of a sidebar-width strip.
 - **📊 Diagrams and math just render.** KaTeX, Mermaid, Vega and PlantUML ship with the plugin and load on demand — offline, no CDN, no account.
 - **🖼️ Images land where you expect.** `![](assets/diagram.png)` resolves against the document's own folder, so docs written in your editor look right here.
 - **💾 Saving is boring, in the best way.** Autosave 2.5 s after you stop typing; `⌘S` saves immediately. A file changed on disk **reloads itself in the sidebar** — unless you have unsaved edits, in which case you get a conflict banner instead of a silent overwrite.
@@ -55,7 +55,7 @@ dsh plugin --profile web add dsh-marktext
 ```jsonc
 {
   "dsh": { "profile": { "bundles": [..., "dsh-marktext"] } },
-  "dependencies": { ..., "dsh-marktext": "^0.1.14" }
+  "dependencies": { ..., "dsh-marktext": "^0.1.15" }
 }
 ```
 
@@ -76,7 +76,7 @@ Then restart the app.
 | | |
 |---|---|
 | **Open any Markdown**<br/>`*.md`, `*.markdown`, `*.mdown`, `*.mkd` in the sidebar open in an editing tab. | **Real editing**<br/>Tables, code blocks, quotes, task lists — direct manipulation, not text surgery. |
-| **Quote into the chat**<br/>Select → **Quote** → a blockquote with its source path lands in the composer draft. | **PDF export**<br/>`⌘P` or the toolbar button; a real A4 file laid out at page width, saved beside the `.md` and opened in the sidebar. |
+| **Quote into the chat**<br/>Select → **Quote** → a blockquote with its source path lands in the composer draft. | **PDF export**<br/>`⌘P` or the toolbar button; a real A4 file saved beside the `.md`, with selectable text and embedded images. |
 | **Math & diagrams**<br/>KaTeX inline/block, Mermaid, Vega-Lite, PlantUML, Prism highlighting. | **Version-guarded saves**<br/>Optimistic concurrency; external edits auto-reload when clean, otherwise conflicts surface instead of clobbering. |
 | **Relative images**<br/>Resolved against the document folder through a per-document token. | **Links between files**<br/>`[next](next.md)` opens in another MarkText tab, not as raw text. |
 | **Native shortcuts**<br/>`⌘S` · `⌘Z` · `⇧⌘Z` · `⌘P`, autosave, and a dirty-state dot in the toolbar. | **Follows DSH**<br/>Light/dark theme, locale, and the host's own sidebar chrome. |
@@ -99,6 +99,8 @@ lib/index.js (host plugin)
 ```
 
 The editor runs in an iframe on purpose: muya declares its CSS variables on `:root` and appends floating toolbars to `document.body`, so inlining it would leak styles into the host. The iframe isolates all of that; only document, refresh, theme and save calls cross the boundary.
+
+**PDF export.** The renderer lays the document out in an A4-wide offscreen frame, then walks every line and paints it into a real PDF with jsPDF: text stays selectable and searchable, with subsets of Noto Sans SC / Latin / mono fonts embedded. Formulas, Mermaid/Vega/PlantUML diagrams and images are rasterised and embedded as images. The font data (~2 MB) loads only when you export. If anything in that path fails, it falls back to the earlier page-image export, so **PDF** always produces a file.
 
 <details>
 <summary>Message protocol (v1) and the file-policy fallback</summary>
@@ -147,7 +149,7 @@ curl -s http://127.0.0.1:<DSH-port>/dsh-marktext/api/diag | python3 -m json.tool
 
 **Where does a quote go?** Into the composer draft of the tab's own session, not the one in front of you — open a file from session A while working in session B and the quote still lands in A, the session that file belongs to.
 
-**Is the PDF a real file?** Yes — click **PDF** and `notes/plan.pdf` appears next to `notes/plan.md` (a `-1`, `-2` suffix avoids overwriting), and the tab that opens shows the result. It is generated in the page (html2canvas + jsPDF, both lazy-loaded only when you export) and laid out on A4 with half-inch margins. Text is rasterised, so the PDF is not selectable — that is the price of doing this without a 500 kB layout engine, and it keeps the plugin offline and dependency-free at runtime.
+**Is the PDF a real file?** Yes — click **PDF** and `notes/plan.pdf` appears next to `notes/plan.md` (a `-1`, `-2` suffix avoids overwriting), and the tab that opens shows the result. It is generated in the page and laid out on A4 with half-inch margins. It is a **real text PDF**: headings, paragraphs, lists, tables and code are selectable and searchable, fonts are embedded, and formulas/diagrams/images are embedded as images. Everything is lazy-loaded on export, so the plugin stays offline and dependency-free at runtime; if the text path hits something it cannot handle, a page-image PDF is produced instead.
 
 **Why does it save instead of downloading?** The editor runs inside an Electron `dsh-app://` shell that treats a `blob:` download as "open this in a tab". Writing through the host's `fs` avoids that entirely and puts the PDF where the document already lives.
 
@@ -157,7 +159,7 @@ curl -s http://127.0.0.1:<DSH-port>/dsh-marktext/api/diag | python3 -m json.tool
 
 **Does it fight with other Markdown plugins?** Both it and `dsh-markdown-typora` claim `*.md` in the `extension` band, so install one of them, not both.
 
-**Known limits:** absolute image paths (`/abs/a.png`, `file://`) and relative images that climb out of the document folder (`../assets/a.png`) aren't resolved yet; quoting needs a session-scoped file (an absolute-path tab falls back to the clipboard); the exported PDF is raster, so its text can't be selected or searched. Package size ≈4 MB tarball; first paint ≈1.6 MB, plus ≈240 kB only when you export a PDF.
+**Known limits:** absolute image paths (`/abs/a.png`, `file://`) and relative images that climb out of the document folder (`../assets/a.png`) aren't resolved yet; in the PDF, formulas, Mermaid/Vega/PlantUML diagrams and any character outside the bundled glyph set are embedded as images (visible, not selectable), and italic CJK is drawn upright; quoting needs a session-scoped file (an absolute-path tab falls back to the clipboard). The PDF's CJK font covers GB2312 level-1 (~3.7k common hanzi); rarer characters fall back to a rendered image. Package size ≈6.3 MB tarball — the ~1.9 MB of PDF fonts are loaded only when you export.
 
 ## Development
 
@@ -167,8 +169,10 @@ npm run build:renderer            # writes renderer/ (committed; only needed whe
 npm test                          # host routes, version guard, traversal, origin fence, client registration, quote formatting
 node scripts/verify-renderer.mjs  # headless Chrome: open → render → save → disk
 node scripts/verify-live.mjs      # headless Chrome: relative images, external-change auto-reload, conflict banner
-node scripts/verify-pdf.mjs       # headless Chrome: render → export PDF → assert the bytes
+node scripts/verify-pdf.mjs       # headless Chrome: click PDF → assert selectable text + embedded images
+PDF_MODE=raster node scripts/verify-pdf.mjs  # same, for the page-image fallback
 node scripts/screenshot.mjs       # regenerates docs/assets/screenshot-*.png
+python3 scripts/make-fonts.py     # regenerates the bundled PDF font subsets (needs fonttools + network)
 ```
 
 ## Release

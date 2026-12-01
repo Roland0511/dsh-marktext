@@ -9,118 +9,15 @@
  * 首屏体积不受影响。
  */
 
-const A4_WIDTH_PT = 595.28
-const A4_HEIGHT_PT = 841.89
-const MARGIN_PT = 36
-const STAGE_WIDTH_PX = 794 // A4 宽 210mm @96dpi
-const RASTER_SCALE = 2 // 渲染倍率，约为 300dpi 的输出
-
-const STAGE_CSS = `
-  html, body {
-    margin: 0;
-    padding: 0;
-    background: #ffffff !important;
-    color: #111111;
-    display: block !important;
-    overflow: visible !important;
-    height: auto !important;
-    width: ${STAGE_WIDTH_PX}px;
-  }
-  #editor, .mu-editor {
-    height: auto !important;
-    min-height: 0 !important;
-    overflow: visible !important;
-    flex: none !important;
-  }
-  .mu-container {
-    max-width: none !important;
-    padding-left: 0 !important;
-    padding-right: 0 !important;
-  }
-  .mu-editor * {
-    -webkit-print-color-adjust: exact;
-    print-color-adjust: exact;
-  }
-  /* 离屏舞台里 muya 的表格边框依赖主题变量，兜底成明确颜色 */
-  .mu-editor table {
-    border-collapse: collapse !important;
-    width: 100% !important;
-  }
-  .mu-editor table th,
-  .mu-editor table td {
-    border: 1px solid #d6d9e0 !important;
-    padding: 6px 10px !important;
-    text-align: left;
-  }
-  .mu-editor table th {
-    background: #f6f7f9 !important;
-    font-weight: 600;
-  }
-`
-
-/** 在文档外建一个不可见的 A4 宽度舞台，把内容克隆进去。 */
-function createStage(html) {
-  const frame = document.createElement('iframe')
-  frame.setAttribute('aria-hidden', 'true')
-  frame.style.cssText = [
-    'position: fixed',
-    'left: -20000px',
-    'top: 0',
-    `width: ${STAGE_WIDTH_PX}px`,
-    'height: 1200px',
-    'border: 0',
-    'opacity: 0',
-    'pointer-events: none',
-  ].join(';')
-  document.body.appendChild(frame)
-
-  const doc = frame.contentDocument
-  doc.open()
-  doc.write('<!doctype html><html><head><meta charset="utf-8"></head><body></body></html>')
-  doc.close()
-
-  // 复用页面已经加载好的样式表（字体、KaTeX、muya、我们的 style.css 都在里面）
-  for (const link of document.querySelectorAll('link[rel="stylesheet"]')) {
-    if (!link.href) continue
-    const clone = doc.createElement('link')
-    clone.rel = 'stylesheet'
-    clone.href = link.href
-    doc.head.appendChild(clone)
-  }
-  for (const style of document.querySelectorAll('style')) {
-    doc.head.appendChild(doc.importNode(style, true))
-  }
-
-  // 覆盖样式必须最后进，才能压过 style.css 里的 body 布局
-  const override = doc.createElement('style')
-  override.textContent = STAGE_CSS
-  doc.head.appendChild(override)
-
-  doc.body.innerHTML = html
-  return { frame, doc }
-}
-
-async function waitForAssets(doc) {
-  try {
-    await doc.fonts?.ready
-  } catch {
-    /* 字体失败就按回退字体排版 */
-  }
-  const images = Array.from(doc.images || [])
-  await Promise.all(
-    images.map((image) =>
-      typeof image.decode === 'function'
-        ? image.decode().catch(() => {})
-        : new Promise((resolve) => {
-            if (image.complete) resolve()
-            else {
-              image.addEventListener('load', resolve, { once: true })
-              image.addEventListener('error', resolve, { once: true })
-            }
-          }),
-    ),
-  )
-}
+import {
+  A4_HEIGHT_PT,
+  A4_WIDTH_PT,
+  MARGIN_PT,
+  RASTER_SCALE,
+  STAGE_WIDTH_PX,
+  createStage,
+  waitForAssets,
+} from './pdf-stage.js'
 
 /**
  * 从 limit 往上找一条整行空白的分页线，避免把一行字或一张图劈成两半。
@@ -174,7 +71,7 @@ function slicePage(source, offsetY, height, scratch) {
  * @param {{ element?: HTMLElement, name?: string }} options
  * @returns {Promise<{ blob: Blob, pages: number, filename: string }>}
  */
-export async function exportPdf(options = {}) {
+export async function exportRasterPdf(options = {}) {
   const source = options.element || document.getElementById('editor')
   if (!source) throw new Error('no document element to export')
   const filename = `${options.name || 'document'}.pdf`
@@ -233,5 +130,24 @@ export async function exportPdf(options = {}) {
     return { blob: pdf.output('blob'), pages, filename, metrics: { canvasWidth: canvas.width, canvasHeight: canvas.height, sliceHeight } }
   } finally {
     frame.remove()
+  }
+}
+
+/**
+ * 导出 PDF：优先文字版（正文可选中/可搜索），失败时退回光栅版。
+ * 光栅版是「永远能出图」的兜底，所以这个函数不会因为排版细节抛错。
+ * @param {{ element?: HTMLElement, name?: string }} options
+ * @returns {Promise<{ blob: Blob, pages: number, filename: string, engine: 'text' | 'raster' }>}
+ */
+export async function exportPdf(options = {}) {
+  try {
+    // 测试钩子：强制走光栅版，验证兜底链路仍然可用
+    if (globalThis.__dshmktForceRasterPdf === true) return { ...(await exportRasterPdf(options)), engine: 'raster' }
+    const { exportTextPdf } = await import('./pdf-text.js')
+    return await exportTextPdf(options)
+  } catch (error) {
+    console.warn('[dsh-marktext] text PDF failed, falling back to raster:', error)
+    const result = await exportRasterPdf(options)
+    return { ...result, engine: 'raster' }
   }
 }
