@@ -157,6 +157,8 @@ curl -s http://127.0.0.1:<DSH端口>/dsh-marktext/api/diag | python3 -m json.too
 
 **离线能用吗？** 能。所有资源、字体、图表引擎、语法高亮都随插件发布。
 
+**能部署在反向代理后面吗？** 能。路由用的是同源校验而不是写死的 loopback 白名单：浏览器发来的 `Origin` 与请求的 `Host` 一致就放行，所以在 `dsh web` 前面挂 nginx / Caddy 不需要额外配置。只有当代理把 `Host` 改写成了上游地址（`proxy_set_header Host $proxy_host`）时，需要同时转发 `proxy_set_header X-Forwarded-Host $host`；默认的 `proxy_set_header Host $host` 已经够用。
+
 **会和其他 Markdown 插件打架吗？** 它和 `dsh-markdown-typora` 都在 `extension` 档抢 `*.md`，装一个就好。
 
 **已知限制：** 绝对路径图片（`/abs/a.png`、`file://`）和跳出文档目录的相对图片（`../assets/a.png`）还解析不了；PDF 里的公式、Mermaid/Vega/PlantUML 图表、以及内嵌字体覆盖不到的字符会以图片形式嵌入（看得见，但不可选中），CJK 斜体也按正体绘制；引用需要是会话内文件（绝对路径页签会退到剪贴板）。PDF 的中文字体覆盖 GB2312 一级字（约 3750 个常用汉字），更生僻的字会退回图片渲染。包体约 6.3 MB——其中约 1.9 MB 是 PDF 字体，只在导出时加载。
