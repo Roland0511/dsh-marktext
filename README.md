@@ -157,6 +157,8 @@ curl -s http://127.0.0.1:<DSH-port>/dsh-marktext/api/diag | python3 -m json.tool
 
 **Does it work offline?** Yes — every asset, font, diagram engine and syntax highlighter ships with the plugin.
 
+**Does it work behind a reverse proxy?** Yes. Routes are guarded by a same-origin check rather than a hardcoded loopback allowlist: a request passes when the browser's `Origin` matches the `Host` it was sent to, so nginx/Caddy in front of `dsh web` needs no extra configuration. If your proxy rewrites `Host` to the upstream address (`proxy_set_header Host $proxy_host`), also forward `proxy_set_header X-Forwarded-Host $host`; the default `proxy_set_header Host $host` is enough.
+
 **Does it fight with other Markdown plugins?** Both it and `dsh-markdown-typora` claim `*.md` in the `extension` band, so install one of them, not both.
 
 **Known limits:** absolute image paths (`/abs/a.png`, `file://`) and relative images that climb out of the document folder (`../assets/a.png`) aren't resolved yet; in the PDF, formulas, Mermaid/Vega/PlantUML diagrams and any character outside the bundled glyph set are embedded as images (visible, not selectable), and italic CJK is drawn upright; quoting needs a session-scoped file (an absolute-path tab falls back to the clipboard). The PDF's CJK font covers GB2312 level-1 (~3.7k common hanzi); rarer characters fall back to a rendered image. Package size ≈6.3 MB tarball — the ~1.9 MB of PDF fonts are loaded only when you export.

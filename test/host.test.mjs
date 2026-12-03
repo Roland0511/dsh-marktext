@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createServer, request as httpRequest } from 'node:http'
 import { mkdtemp, mkdir, writeFile, readFile, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -186,6 +187,109 @@ test('path traversal and foreign origins are refused', async (t) => {
       origin: 'http://127.0.0.1:1234',
     })
     assert.equal(JSON.parse(loopback.body).ok, true)
+  })
+})
+
+test('reverse proxy deployments pass the fence by same-origin', async (t) => {
+  await withRoot(t, async (root) => {
+    const fs = fakeFs({ '/ws/readme.md': '# hi' })
+    const host = createHost({ fs, rootDir: root, log: { warn() {} } })
+    const open = (headers) =>
+      call(host, '/dsh-marktext/api/open', 'POST', { path: '/ws/readme.md' }, headers)
+
+    const passes = async (headers, label) => {
+      const res = await open(headers)
+      assert.equal(JSON.parse(res.body).ok, true, `${label} 应放行（${JSON.stringify(headers)}）`)
+    }
+    const blocks = async (headers, label) => {
+      const res = await open(headers)
+      assert.equal(res.statusCode, 403, `${label} 应拒绝（${JSON.stringify(headers)}）`)
+    }
+
+    // 反代：Origin 是访问域名，Host 保留该域名
+    await passes({ origin: 'https://md.example.com', host: 'md.example.com' }, '反代同源')
+    // 默认端口显式出现时要归一化，否则反代常见配置会被误拒
+    await passes({ origin: 'https://md.example.com', host: 'md.example.com:443' }, 'https 默认端口')
+    await passes({ origin: 'http://md.example.com', host: 'md.example.com:80' }, 'http 默认端口')
+    // 非默认端口必须一致
+    await passes({ origin: 'https://md.example.com:8443', host: 'md.example.com:8443' }, '一致的自定义端口')
+    // Host 被代理改写成上游地址时，靠 X-Forwarded-Host 兜底
+    await passes(
+      { origin: 'https://md.example.com', host: '127.0.0.1:3080', 'x-forwarded-host': 'md.example.com' },
+      'X-Forwarded-Host 兜底',
+    )
+    await passes(
+      { origin: 'https://md.example.com', host: '127.0.0.1:3080', 'x-forwarded-host': 'md.example.com, edge.local' },
+      'X-Forwarded-Host 链首项',
+    )
+    // 本机 loopback 与 Electron 外壳保持原有行为
+    await passes({ origin: 'http://127.0.0.1:9999', host: '127.0.0.1:1234' }, 'loopback 任意端口')
+    await passes({ origin: 'dsh-app://app', host: '127.0.0.1:1234' }, 'Electron 外壳')
+
+    // 第三方来源仍须拒绝
+    await blocks({ origin: 'https://evil.example.com', host: 'md.example.com' }, '外部站点')
+    await blocks({ origin: 'https://md.example.com', host: 'evil.example.com' }, 'Origin 与 Host 互换')
+    await blocks({ origin: 'https://evil.md.example.com', host: 'md.example.com' }, '恶意子域')
+    await blocks({ origin: 'https://md.example.com:9999', host: 'md.example.com' }, '端口不符')
+    await blocks({ origin: 'null', host: 'md.example.com' }, 'Origin: null')
+    await blocks(
+      { origin: 'https://evil.example.com', host: 'md.example.com', 'x-forwarded-host': 'md.example.com' },
+      'X-Forwarded-Host 不能解救跨源 Origin',
+    )
+  })
+})
+
+test('end-to-end over real HTTP: proxy same-origin passes, cross-site is 403', async (t) => {
+  await withRoot(t, async (root) => {
+    const fs = fakeFs({ '/ws/readme.md': '# hi' })
+    const host = createHost({ fs, rootDir: root, log: { warn() {} } })
+    const server = createServer((req, res) => {
+      host.handle(req, res)
+    })
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+    t.after(() => new Promise((resolve) => server.close(resolve)))
+    const { port } = server.address()
+
+    const post = (headers) =>
+      new Promise((resolve, reject) => {
+        const payload = JSON.stringify({ path: '/ws/readme.md' })
+        const req = httpRequest(
+          {
+            host: '127.0.0.1',
+            port,
+            method: 'POST',
+            path: '/dsh-marktext/api/open',
+            headers: {
+              'content-type': 'application/json',
+              'content-length': Buffer.byteLength(payload),
+              ...headers,
+            },
+          },
+          (res) => {
+            let body = ''
+            res.setEncoding('utf8')
+            res.on('data', (chunk) => {
+              body += chunk
+            })
+            res.on('end', () => resolve({ status: res.statusCode, body }))
+          },
+        )
+        req.on('error', reject)
+        req.end(payload)
+      })
+
+    // 反代部署：真实 Host / Origin 头，模拟浏览器经 nginx 访问
+    const proxied = await post({ origin: 'https://md.example.com', host: 'md.example.com' })
+    assert.equal(proxied.status, 200)
+    assert.equal(JSON.parse(proxied.body).ok, true)
+
+    // 恶意站点借浏览器访问
+    const foreign = await post({ origin: 'https://evil.example.com', host: 'md.example.com' })
+    assert.equal(foreign.status, 403)
+
+    // 不带 Origin（curl / 同源 GET）维持放行
+    const bare = await post({})
+    assert.equal(bare.status, 200)
   })
 })
 
