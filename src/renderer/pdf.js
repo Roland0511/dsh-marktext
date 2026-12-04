@@ -17,6 +17,7 @@ import {
   STAGE_WIDTH_PX,
   createStage,
   waitForAssets,
+  waitForStableSource,
 } from './pdf-stage.js'
 
 /**
@@ -78,6 +79,8 @@ export async function exportRasterPdf(options = {}) {
 
   const [{ default: html2canvas }, { jsPDF }] = await Promise.all([import('html2canvas-pro'), import('jspdf')])
 
+  // 和文字版一样：先等编辑器渲染稳定，避免克隆到只渲染了一半的 DOM（大文件刚打开就导出时）。
+  await waitForStableSource(source)
   const { frame, doc } = createStage(source.outerHTML)
   try {
     await waitForAssets(doc)
@@ -146,6 +149,8 @@ export async function exportPdf(options = {}) {
     const { exportTextPdf } = await import('./pdf-text.js')
     return await exportTextPdf(options)
   } catch (error) {
+    // 源 DOM 没渲染完导致的残缺，栅格版也只会有同样的残缺，别再兜一次。
+    if (error?.code === 'PDF_SNAPSHOT_INCOMPLETE') throw error
     console.warn('[dsh-marktext] text PDF failed, falling back to raster:', error)
     const result = await exportRasterPdf(options)
     return { ...result, engine: 'raster' }
