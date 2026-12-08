@@ -171,6 +171,198 @@ body {
   min-height: 100%;
 }
 
+/*
+ * muya 的图标是「原图藏在容器左侧 + drop-shadow 把轮廓色投回可见区」画出来的。
+ * core.css 里有一部分图标容器用 overflow:auto；在滚动条占布局空间的平台（Electron /
+ * macOS 经典滚动条）上，16px 的图标盒子里会冒出滚动条、内容宽度被挤成 1px，图标就
+ * 完全看不见了 —— 预览工具条（html / math 块）、表格列工具条、链接工具条、段落前置
+ * 按钮都会中招。这里统一按格式栏（core.css 里本来就是 hidden）的做法：裁剪即可。
+ */
+i.icon {
+  overflow: hidden !important;
+}
+
+/*
+ * 统一浮动工具条的尺寸与间距。
+ * core.css 里各工具条高度（24 / 28 / 30 / 34）、按钮宽度（24 / 28 / 35 以及各种手写
+ * margin）和图标盒（14 / 16 / 18）混用，摆在一起宽窄、间隔都不齐。这里统一成一套网格：
+ *
+ *   工具条高 28 · 左右内边距 6 · 按钮 28×28 · 分组分隔线前后各留 4px
+ *
+ * 宽度用 max-content 由内容决定；图标盒和 drop-shadow 位移必须同宽，否则图标会错位。
+ */
+.mu-format-picker,
+.mu-image-toolbar,
+.mu-preview-tools,
+.mu-table-column-tools,
+.mu-link-tools {
+  width: max-content;
+  height: 28px;
+}
+
+.mu-format-picker ul,
+.mu-image-toolbar ul,
+.mu-preview-tools ul,
+.mu-table-column-tools ul,
+.mu-link-tools ul {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  width: auto;
+  height: 100%;
+  padding: 0 6px;
+  gap: 0;
+}
+
+.mu-format-picker li.item,
+.mu-image-toolbar li.item,
+.mu-preview-tools li.item,
+.mu-table-column-tools li.item,
+.mu-link-tools li.item {
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  margin: 0;
+  border-radius: 4px;
+}
+
+/* 图片工具条原来靠不对称 margin 撑宽度，统一成和其它工具条一样的按钮网格。 */
+.mu-image-toolbar li.item.edit,
+.mu-image-toolbar li.item.inline,
+.mu-image-toolbar li.item.left,
+.mu-image-toolbar li.item.center,
+.mu-image-toolbar li.item.right,
+.mu-image-toolbar li.item.delete {
+  margin: 0;
+}
+
+/* 有分组分隔线的按钮：多留 9px = 4px + 1px 线 + 4px。 */
+.mu-format-picker li.item:last-of-type,
+.mu-image-toolbar li.item.inline,
+.mu-image-toolbar li.item.delete,
+.mu-preview-tools li.item:last-of-type,
+.mu-table-column-tools li.item:last-of-type,
+.mu-link-tools li.item:last-of-type {
+  margin-left: 9px;
+}
+
+.mu-format-picker li.item:last-of-type::before,
+.mu-image-toolbar li.item.inline::before,
+.mu-image-toolbar li.item.delete::before,
+.mu-preview-tools li.item:last-of-type::before,
+.mu-table-column-tools li.item:last-of-type::before,
+.mu-link-tools li.item:last-of-type::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: -5px;
+  width: 1px;
+  height: 16px;
+  margin-top: -8px;
+  background: var(--editor-color-10);
+}
+
+/* core.css 在图片工具条首尾各画了一条分隔线，这里改由上面的统一规则接管。 */
+.mu-image-toolbar li.item:first-of-type::before {
+  content: none;
+}
+
+/* 图标统一 16px；drop-shadow 位移/原图偏移必须跟着图标盒同宽。 */
+.mu-table-column-tools li.item .icon-wrapper,
+.mu-link-tools li.item .icon-wrapper,
+.mu-footnote-tool .icon-wrapper {
+  width: 16px;
+  height: 16px;
+}
+
+.mu-table-column-tools li.item .icon-wrapper i.icon > i[class^='icon-'],
+.mu-link-tools li.item .icon-wrapper i.icon > i[class^='icon-'],
+.mu-footnote-tool .icon-wrapper i.icon > i[class^='icon-'] {
+  left: -16px;
+  filter: drop-shadow(16px 0);
+}
+
+/* 格式栏这套图标本身四周留白更多，按 115% 绘制让视觉大小和其它工具条一致（盒子仍是 16px）。 */
+.mu-format-picker li.item .icon-wrapper i.icon > i[class^='icon-'] {
+  background-size: 115% !important;
+  background-position: center !important;
+}
+
+/*
+ * 工具栏即时提示（见 instant-tooltip.js）。
+ * muya 浮动工具栏的 z-index 是 10000，气泡要盖在它上面；视觉沿用 muya 的浮动面板变量，
+ * 亮/暗主题自动跟随。不做出现动画：鼠标一移上去就要看到。
+ */
+.dshmkt-instant-tip {
+  position: fixed;
+  z-index: 10001;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: min(420px, calc(100vw - 16px));
+  padding: 4px 8px;
+  border: 1px solid var(--float-border-color, rgb(0 0 0 / 10%));
+  border-radius: 6px;
+  background: var(--float-bg-color, #fff);
+  box-shadow: var(--float-shadow, 0 3px 12px rgb(0 0 0 / 12%));
+  color: var(--editor-color, rgb(0 0 0 / 70%));
+  font-size: 12px;
+  line-height: 1.45;
+  pointer-events: none;
+  user-select: none;
+}
+
+.dshmkt-instant-tip[hidden] {
+  display: none;
+}
+
+/* 小箭头指向被悬停的按钮 */
+.dshmkt-instant-tip::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  width: 8px;
+  height: 8px;
+  margin-left: -4px;
+  background: inherit;
+  border: inherit;
+  transform: rotate(45deg);
+}
+
+.dshmkt-instant-tip[data-placement='top']::after {
+  bottom: -5px;
+  border-top: 0;
+  border-left: 0;
+}
+
+.dshmkt-instant-tip[data-placement='bottom']::after {
+  top: -5px;
+  border-right: 0;
+  border-bottom: 0;
+}
+
+.dshmkt-instant-tip-label {
+  overflow-wrap: anywhere;
+}
+
+.dshmkt-instant-tip-shortcut {
+  flex: 0 0 auto;
+  padding: 0 4px;
+  border: 1px solid var(--editor-color-10, rgb(0 0 0 / 8%));
+  border-radius: 4px;
+  background: var(--editor-color-04, rgb(0 0 0 / 4%));
+  color: var(--editor-color-50, rgb(0 0 0 / 50%));
+  font-family: inherit;
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: nowrap;
+}
+
+.dshmkt-instant-tip-shortcut[hidden] {
+  display: none;
+}
+
 /* 侧栏窄的时候收窄稿纸留白 */
 @media (max-width: 720px) {
   .mu-container {
@@ -198,6 +390,10 @@ body {
 
   #bar,
   #banner {
+    display: none !important;
+  }
+
+  .dshmkt-instant-tip {
     display: none !important;
   }
 

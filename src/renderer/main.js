@@ -26,7 +26,9 @@ import {
 import '@muyajs/core/lib/core.css'
 import './style.css'
 import { classifyExternalChange } from './external-change.js'
+import { installSingleFloatToolbar } from './float-toolbars.js'
 import { resolveMarkdownImagePath } from './image-path.js'
+import { installInstantTooltip } from './instant-tooltip.js'
 
 const AUTOSAVE_MS = 2500
 /** 外部修改轮询间隔：本地 fs.stat 很便宜，2 秒足够“几乎实时”又不打扰。 */
@@ -376,6 +378,11 @@ async function exportDocument() {
 
 /* ── muya ───────────────────────────────────────────────────── */
 
+/** 预览工具条的内容宽度：2 个 28px 按钮 + 9px 分组间距 + 12px 内边距（见 style.css）。 */
+const PREVIEW_TOOLBAR_WIDTH = 77
+/** 预览工具条贴在块内左上角的内缩量（与 main.js 里的定位偏移对应）。 */
+const PREVIEW_TOOLBAR_INSET = 5
+
 function registerUiPlugins() {
   const safe = (plugin, options) => {
     try {
@@ -398,7 +405,16 @@ function registerUiPlugins() {
   safe(ImageToolBar)
   safe(ImageResizeBar)
   safe(ImageEditTool)
-  safe(PreviewToolBar)
+  // 预览工具条（html/math 块左上角）的定位是「相对块左边缘往右挪 |mainAxis|」：
+  // 宽度一变，左边缘就会离块边缘越来越远。这里按统一后的宽度（2×28 按钮 + 9px 分组
+  // 间距 + 12px 内边距 = 77px，见 style.css）把左边缘固定回块内 5px 处。
+  safe(PreviewToolBar, {
+    offsetOptions: {
+      mainAxis: -(PREVIEW_TOOLBAR_WIDTH + PREVIEW_TOOLBAR_INSET),
+      crossAxis: PREVIEW_TOOLBAR_INSET,
+      alignmentAxis: 0,
+    },
+  })
   safe(LinkTools, {
     jumpClick: (info) => {
       const href = info?.href
@@ -426,6 +442,8 @@ function createEditor(markdown) {
     scheduleAutosave()
   })
   state.muya.init()
+  // 同一时刻只保留一个浮动工具条；图片缩放手柄（ImageResizeBar）是例外。
+  installSingleFloatToolbar(state.muya, (float) => float instanceof ImageResizeBar)
   state.booted = true
   state.suppressChange = false
 }
@@ -619,5 +637,7 @@ window.addEventListener('beforeunload', () => {
 })
 
 registerUiPlugins()
+// 顶栏和 muya 浮动工具栏的提示改成立即显示：原生 title 的 ~1s 延迟对工具栏太慢。
+installInstantTooltip()
 
 post('ready')
