@@ -15,7 +15,7 @@
  */
 
 import { MARGIN_PT, PX_TO_PT, STAGE_WIDTH_PX, createStage, nextFrame, waitForAssets, waitForStableSource } from './pdf-stage.js'
-import { isSnapshotIncomplete } from './pdf-integrity.js'
+import { isSnapshotIncomplete, isSourceStillGrowing } from './pdf-integrity.js'
 import {
   classifyChar,
   fontAscentPx,
@@ -867,12 +867,18 @@ function textLengthOf(element) {
 }
 
 /** 源编辑器 / 克隆舞台 / 提取结果三方的规模，供完整性判断与诊断日志使用。 */
-function snapshotStats(source, stage, model, expectedLength) {
+function snapshotStats(source, stage, model, beforeLength, afterLength) {
   let textItems = 0
   for (const item of model.flow) {
     if (item.kind === 'text') textItems += 1
   }
-  return { sourceLength: textLengthOf(source), stageLength: textLengthOf(stage.root), textItems, expectedLength }
+  return {
+    sourceLength: textLengthOf(source),
+    stageLength: textLengthOf(stage.root),
+    textItems,
+    sourceLengthBeforeSnapshot: beforeLength,
+    sourceLengthAfterStage: afterLength,
+  }
 }
 
 /**
@@ -885,34 +891,49 @@ export async function exportTextPdf(options = {}) {
   const source = options.element || document.getElementById('editor')
   if (!source) throw new Error('no document element to export')
   const filename = `${options.name || 'document'}.pdf`
-  // markdown 是「应该有多少内容」的基准，用来判断编辑器是否真的渲染完了。
-  const expectedChars = typeof options.markdown === 'string' ? options.markdown.trim().length : 0
+  // 先等编辑器当前这波渲染安静下来：大文件刚打开就点导出时，源 DOM 可能只有开头几个块。
+  const settle = await waitForStableSource(source)
 
-  // 先等编辑器渲染稳定：大文件刚打开就点导出时，源 DOM 可能只有开头几个块，
-  // 克隆出来的快照会缺内容（大文件刚打开就导出时）。
-  const settle = await waitForStableSource(source, { expectedChars })
-
-  let stage = createStage(source.outerHTML)
+  let stage
   try {
-    let model = await prepareStage(stage)
-    let stats = snapshotStats(source, stage, model, expectedChars)
-    if (isSnapshotIncomplete(stats)) {
-      // 快照明显残缺：丢掉重拍一次，给编辑器更多时间把剩下的块渲染出来。
-      stage.frame.remove()
-      await waitForStableSource(source, { expectedChars, quietMs: 240, timeoutMs: 4000 })
+    let model
+    let stats
+    let attempts = 0
+    let rebuilds = 0
+    // 分块渲染之间存在静默窗口：只要「源还在长内容」就继续重拍（用总时长兜底），
+    // 而「没在长却残缺」最多重拍 2 次——避免在图文为主的正常文档上白等。
+    const retryDeadline = startedAt + 20_000
+    for (;;) {
+      attempts += 1
+      const beforeLength = textLengthOf(source)
       stage = createStage(source.outerHTML)
       model = await prepareStage(stage)
-      stats = snapshotStats(source, stage, model, expectedChars)
-      if (isSnapshotIncomplete(stats)) {
-        // 等满两次仍然残缺：此时退回栅格版也只会有同样的残缺内容，
-        // 所以直接报错让用户重试，而不是悄悄产出半份 PDF。
-        const error = new Error(
-          `PDF snapshot incomplete (source ${stats.sourceLength} chars, snapshot ${stats.stageLength} chars, ` +
-            `${stats.textItems} text items) — the editor was still rendering; export again`,
-        )
-        error.code = 'PDF_SNAPSHOT_INCOMPLETE'
-        throw error
+      // 等图片 / 控件这几秒里，编辑器可能已经把剩下的块补上了 —— 源变长就说明刚才的快照是旧的。
+      const afterLength = textLengthOf(source)
+      stats = snapshotStats(source, stage, model, beforeLength, afterLength)
+      const stale = isSourceStillGrowing(beforeLength, afterLength)
+      const incomplete = isSnapshotIncomplete(stats)
+      if (!stale && !incomplete) break
+
+      const budgetGone = attempts >= 12 || performance.now() > retryDeadline
+      if (budgetGone) {
+        if (incomplete) {
+          // 等满多次仍然残缺：此时退回栅格版也只会有同样的残缺内容，
+          // 所以直接报错让用户重试，而不是悄悄产出半份 PDF。
+          const error = new Error(
+            `PDF snapshot incomplete (source ${stats.sourceLength} chars, snapshot ${stats.stageLength} chars, ` +
+              `${stats.textItems} text items) — the editor was still rendering; export again`,
+          )
+          error.code = 'PDF_SNAPSHOT_INCOMPLETE'
+          throw error
+        }
+        break
       }
+      // 重拍：丢掉这一份，等编辑器稳定后重新克隆。
+      stage.frame.remove()
+      stage = undefined
+      await waitForStableSource(source, { quietMs: 240, timeoutMs: 4000 })
+      rebuilds += 1
     }
 
     if (model.flow.length === 0) throw new Error('document has no printable content')
@@ -950,11 +971,12 @@ export async function exportTextPdf(options = {}) {
         images: model.flow.filter((item) => item.kind === 'image').length,
         settleMs: settle.waitedMs,
         settleStable: settle.stable,
+        rebuilds,
         ...stats,
       })
     }
     return { blob: pdf.output('blob'), pages: pages.length, filename, engine: 'text' }
   } finally {
-    stage.frame.remove()
+    stage?.frame.remove()
   }
 }
