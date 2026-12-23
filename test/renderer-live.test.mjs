@@ -3,7 +3,7 @@ import test from 'node:test'
 
 import { classifyExternalChange } from '../src/renderer/external-change.js'
 import { resolveMarkdownImagePath } from '../src/renderer/image-path.js'
-import { isSnapshotIncomplete } from '../src/renderer/pdf-integrity.js'
+import { isSnapshotIncomplete, isSourceStillGrowing } from '../src/renderer/pdf-integrity.js'
 import { waitForStableSource } from '../src/renderer/pdf-stage.js'
 
 const BASE = 'http://127.0.0.1:65524/dsh-marktext/renderer/abcdef1234567890/index.html'
@@ -64,11 +64,12 @@ test('snapshot completeness guard catches a half-rendered editor', () => {
   assert.equal(isSnapshotIncomplete({ sourceLength: 1000, stageLength: 600, textItems: 10 }), false)
   assert.equal(isSnapshotIncomplete({ sourceLength: 1000, stageLength: 599, textItems: 10 }), true)
   assert.equal(isSnapshotIncomplete(), false)
-  // markdown 很长、快照里的字却少得离谱：源 DOM 还没渲染完（即使源 DOM 本身也残缺）
-  assert.equal(isSnapshotIncomplete({ sourceLength: 200, stageLength: 200, textItems: 0, expectedLength: 12000 }), true)
-  assert.equal(isSnapshotIncomplete({ sourceLength: 200, stageLength: 200, textItems: 4, expectedLength: 12000 }), true)
-  // 渲染到位后不该误报
-  assert.equal(isSnapshotIncomplete({ sourceLength: 12000, stageLength: 11800, textItems: 500, expectedLength: 12000 }), false)
+
+  // 回归（0.1.17/0.1.18）：图文为主、文字很少的文档不能被误判成残缺。
+  // 这份 1955 字符的截图文档渲染出 22 个块、5887px 高，但文字只有 213 字、12 条文字片段。
+  assert.equal(isSnapshotIncomplete({ sourceLength: 213, stageLength: 213, textItems: 12 }), false)
+  // 文字多、但 markdown 更长的「链接/图片很多」的文档同样不该误报
+  assert.equal(isSnapshotIncomplete({ sourceLength: 900, stageLength: 880, textItems: 25 }), false)
 })
 
 test('waitForStableSource waits for the editor to stop growing', async () => {
@@ -90,16 +91,21 @@ test('waitForStableSource waits for the editor to stop growing', async () => {
   const fast = await waitForStableSource(settled, { quietMs: 20, timeoutMs: 500, intervalMs: 5 })
   assert.equal(fast.stable, true)
   assert.ok(fast.waitedMs < 300, `已稳定的文档不应久等，实际 ${fast.waitedMs}ms`)
+
+  // 文字很少但已经稳定（图文为主）也要正常返回，不能因为字少就一直等
+  const imageHeavy = { textContent: '短'.repeat(100), querySelectorAll: () => ({ length: 5 }) }
+  const ok = await waitForStableSource(imageHeavy, { quietMs: 10, timeoutMs: 300, intervalMs: 10 })
+  assert.equal(ok.stable, true)
 })
 
-test('waitForStableSource keeps waiting while the editor is short of the markdown', async () => {
-  // DOM 一直很稳定，但文字量远低于 markdown 长度的两成 —— 说明还没渲染完
-  const stub = { textContent: '短'.repeat(100), querySelectorAll: () => ({ length: 5 }) }
-  const result = await waitForStableSource(stub, { expectedChars: 10000, quietMs: 10, timeoutMs: 120, intervalMs: 10 })
-  assert.equal(result.stable, false)
-
-  // 文字量够了，稳定后立即返回
-  const full = { textContent: '字'.repeat(3000), querySelectorAll: () => ({ length: 60 }) }
-  const done = await waitForStableSource(full, { expectedChars: 10000, quietMs: 10, timeoutMs: 300, intervalMs: 10 })
-  assert.equal(done.stable, true)
+test('isSourceStillGrowing catches content that appeared after the snapshot', () => {
+  // 拍快照时只有头部 213 字，等舞台的几秒里补到了 14708 字 → 快照是旧的
+  assert.equal(isSourceStillGrowing(213, 14708), true)
+  assert.equal(isSourceStillGrowing(0, 3000), true)
+  // 没有变化 → 快照是新鲜的
+  assert.equal(isSourceStillGrowing(14708, 14708), false)
+  assert.equal(isSourceStillGrowing(213, 213), false)
+  // 容差：几像素级别的抖动不算长内容
+  assert.equal(isSourceStillGrowing(100, 105), false)
+  assert.equal(isSourceStillGrowing(), false)
 })

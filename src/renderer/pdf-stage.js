@@ -181,18 +181,16 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
  * 等编辑器把内容渲染完再拍快照。
  *
  * muya 是异步渲染的：大文件刚打开就点导出，源 DOM 里可能只有开头几个块。导出器克隆的是
- * DOM 快照，抢跑了就会产出一份「只有头部」的 PDF（大文件刚打开就导出时）。
+ * DOM 快照，抢跑了就会产出一份「只有头部」的 PDF。
  *
- * 光看「DOM 是否稳定」不够：分块渲染之间存在短暂的稳定窗口，会提前返回。所以同时用
- * markdown 长度当基准——渲染出来的文字要达到 `expectedChars` 的两成才算渲染到位。
+ * 这里只看「DOM 是否稳定」——不能用 markdown 长度当基准：图片/链接的 URL 会让 markdown
+ * 远长于渲染出的文字，图文为主的正常文档会被误判成还在渲染。
  *
  * @param {HTMLElement} element - 源编辑器根元素
- * @param {{ expectedChars?: number, quietMs?: number, timeoutMs?: number, intervalMs?: number }} [options]
+ * @param {{ quietMs?: number, timeoutMs?: number, intervalMs?: number }} [options]
  * @returns {Promise<{ stable: boolean, waitedMs: number, samples: number, textLength: number }>}
  */
 export async function waitForStableSource(element, options = {}) {
-  const expectedChars = options.expectedChars ?? 0
-  const floor = expectedChars > 400 ? expectedChars * 0.2 : 0
   const quietMs = options.quietMs ?? 160
   const timeoutMs = options.timeoutMs ?? 3000
   const intervalMs = options.intervalMs ?? 80
@@ -208,7 +206,7 @@ export async function waitForStableSource(element, options = {}) {
     if (size !== lastSize) {
       lastSize = size
       lastChangeAt = Date.now()
-    } else if (Date.now() - lastChangeAt >= quietMs && textLength >= floor) {
+    } else if (Date.now() - lastChangeAt >= quietMs) {
       return { stable: true, waitedMs: Date.now() - startedAt, samples, textLength }
     }
     await sleep(intervalMs)

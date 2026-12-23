@@ -356,14 +356,7 @@ async function exportDocument() {
   try {
     const { exportPdf } = await import('./pdf.js')
     const base = (state.displayPath.split('/').pop() || 'document').replace(/\.[^.]+$/, '')
-    // 把 markdown 一起交给导出器：它用这份长度判断编辑器是否已经渲染完。
-    let markdown
-    try {
-      markdown = state.muya?.getMarkdown?.()
-    } catch {
-      markdown = undefined
-    }
-    const result = await exportPdf({ name: base, markdown })
+    const result = await exportPdf({ name: base })
     // 不能走浏览器下载：Electron 会把 blob: 当成「打开」。交给宿主写到文档旁边。
     post('save-pdf', { data: await blobToBase64(result.blob) })
   } catch (error) {
