@@ -105,6 +105,40 @@ test('open returns text, version and a tokenised frame source', async (t) => {
   })
 })
 
+test('re-opening a document reuses its token instead of evicting old ones', async (t) => {
+  await withRoot(t, async (root) => {
+    const fs = fakeFs({ '/ws/readme.md': '# hi', '/ws/other.md': '# other' })
+    const host = createHost({ fs, rootDir: root, log: { warn() {} } })
+    const open = async (path) => {
+      const res = await call(host, '/dsh-marktext/api/open', 'POST', { path })
+      return JSON.parse(res.body).value.frameSrc.split('/')[3]
+    }
+
+    const first = await open('/ws/readme.md')
+    // 外部改动自动重载 = 反复 open 同一文档，token 必须保持不变
+    for (let i = 0; i < 100; i += 1) {
+      assert.equal(await open('/ws/readme.md'), first, `第 ${i + 2} 次 open 不应换 token`)
+    }
+    assert.equal(host._internals.tokens.size, 1)
+
+    // 打开 70 个不同目录的文档：以前 MAX_TOKENS=64 会把最早的 token 挤掉
+    for (let i = 0; i < 70; i += 1) {
+      fs.files.set(`/docs-${i}/doc.md`, `# doc ${i}`)
+      await open(`/docs-${i}/doc.md`)
+    }
+    assert.equal(host._internals.tokens.size, 71)
+    assert.ok(host._internals.tokens.has(first), '最早的 token 不应被淘汰')
+    assert.equal(await open('/ws/readme.md'), first)
+
+    // 同目录的文档共用 token（token 只绑定目录）
+    assert.equal(await open('/ws/other.md'), first)
+
+    host.close()
+    assert.equal(host._internals.tokens.size, 0)
+    assert.equal(host._internals.tokenByDir.size, 0)
+  })
+})
+
 test('save refuses a stale version and accepts the current one', async (t) => {
   await withRoot(t, async (root) => {
     const fs = fakeFs({ '/ws/readme.md': '# hi' })
