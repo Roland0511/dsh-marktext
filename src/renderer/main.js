@@ -29,6 +29,7 @@ import { classifyExternalChange } from './external-change.js'
 import { installSingleFloatToolbar } from './float-toolbars.js'
 import { resolveMarkdownImagePath } from './image-path.js'
 import { installInstantTooltip } from './instant-tooltip.js'
+import { outlineIndent, readOutline } from './outline.js'
 
 const AUTOSAVE_MS = 2500
 /** 外部修改轮询间隔：本地 fs.stat 很便宜，2 秒足够“几乎实时”又不打扰。 */
@@ -37,11 +38,27 @@ const API_BASE = '/dsh-marktext/api/'
 const ENVELOPE = '__dshmkt'
 const SAVE_LABEL = { zh: '保存', en: 'Save' }
 const TOOL_LABEL = {
-  zh: { quote: '引用', pdf: 'PDF', quoteTitle: '选中文字后引用到对话', pdfTitle: '导出 PDF 文件 (⌘P)' },
-  en: { quote: 'Quote', pdf: 'PDF', quoteTitle: 'Quote the selection into the chat', pdfTitle: 'Export a PDF file (⌘P)' },
+  zh: {
+    outline: '大纲',
+    outlineTitle: '文档大纲',
+    quote: '引用',
+    pdf: 'PDF',
+    quoteTitle: '选中文字后引用到对话',
+    pdfTitle: '导出 PDF 文件 (⌘P)',
+  },
+  en: {
+    outline: 'Outline',
+    outlineTitle: 'Document outline',
+    quote: 'Quote',
+    pdf: 'PDF',
+    quoteTitle: 'Quote the selection into the chat',
+    pdfTitle: 'Export a PDF file (⌘P)',
+  },
 }
 const STATUS_TEXT = {
   zh: {
+    outlineTitle: '大纲',
+    noHeadings: '文档里没有标题',
     noSelection: '先选中要引用的文字',
     inserted: '已插入对话',
     copied: '已复制，⌘V 粘贴到对话',
@@ -58,6 +75,8 @@ const STATUS_TEXT = {
     missing: '文件已被删除或移走，等待它回来…',
   },
   en: {
+    outlineTitle: 'Outline',
+    noHeadings: 'No headings in this document',
     noSelection: 'Select some text first',
     inserted: 'Inserted into the chat',
     copied: 'Copied — paste with ⌘V',
@@ -82,6 +101,10 @@ const el = {
   save: document.getElementById('save'),
   quote: document.getElementById('quote'),
   pdf: document.getElementById('pdf'),
+  outline: document.getElementById('outline'),
+  outlinePanel: document.getElementById('outline-panel'),
+  outlineHead: document.getElementById('outline-head'),
+  outlineList: document.getElementById('outline-list'),
   banner: document.getElementById('banner'),
   bannerText: document.getElementById('banner-text'),
   bannerAction: document.getElementById('banner-action'),
@@ -112,6 +135,9 @@ const state = {
   externalPending: false,
   /** 已经提示过“文件不见了”，等它回来再清掉横幅。 */
   missingShown: false,
+  /** 大纲弹层是否打开；以及当前列出的条目（点条目时按 index 找对应标题元素）。 */
+  outlineOpen: false,
+  outlineEntries: [],
 }
 
 
@@ -477,6 +503,7 @@ function requestSave() {
 /* ── 文档装载 ───────────────────────────────────────────────── */
 
 function loadDocument(content) {
+  closeOutline()
   hideBanner()
   state.path = content.path || ''
   state.displayPath = content.displayPath || content.path || ''
@@ -489,6 +516,8 @@ function loadDocument(content) {
   el.name.title = state.displayPath
   el.save.textContent = SAVE_LABEL[state.locale]
   const tool = TOOL_LABEL[state.locale]
+  el.outline.textContent = tool.outline
+  el.outline.title = tool.outlineTitle
   el.quote.textContent = tool.quote
   el.quote.title = tool.quoteTitle
   el.pdf.textContent = tool.pdf
@@ -500,6 +529,55 @@ function loadDocument(content) {
   setStatus('')
   startWatching()
   post('ready-ack', { path: state.path })
+}
+
+/* ── 文档大纲 ───────────────────────────────────────────────── */
+
+function closeOutline() {
+  if (!state.outlineOpen) return
+  state.outlineOpen = false
+  el.outlinePanel.hidden = true
+  el.outline.setAttribute('aria-expanded', 'false')
+}
+
+/** 打开大纲：每次打开都重新读 DOM，编辑后标题有变化也能跟上。 */
+function openOutline() {
+  // 注意：Muya 初始化时会把 <main id="editor"> 换成自己的 <div id="editor">，
+  // 模块加载时缓存的 el.editor 已经脱离文档 —— 每次都现取。
+  const entries = readOutline(document.getElementById('editor') || el.editor)
+  state.outlineEntries = entries
+  const labels = STATUS_TEXT[state.locale]
+  el.outlineHead.textContent = labels.outlineTitle
+  el.outlineList.replaceChildren()
+  if (entries.length === 0) {
+    const empty = document.createElement('div')
+    empty.className = 'outline-empty'
+    empty.textContent = labels.noHeadings
+    el.outlineList.appendChild(empty)
+  } else {
+    const minLevel = Math.min(...entries.map((entry) => entry.level))
+    entries.forEach((entry, index) => {
+      const item = document.createElement('button')
+      item.type = 'button'
+      item.className = 'outline-item'
+      item.dataset.index = String(index)
+      item.style.paddingLeft = `${10 + outlineIndent(entry.level, minLevel)}px`
+      item.textContent = entry.text
+      el.outlineList.appendChild(item)
+    })
+  }
+  // 贴着顶栏按钮下方、靠右对齐
+  const rect = el.outline.getBoundingClientRect()
+  el.outlinePanel.style.top = `${Math.round(rect.bottom + 6)}px`
+  el.outlinePanel.style.right = `${Math.max(8, Math.round(window.innerWidth - rect.right))}px`
+  el.outlinePanel.hidden = false
+  state.outlineOpen = true
+  el.outline.setAttribute('aria-expanded', 'true')
+}
+
+function toggleOutline() {
+  if (state.outlineOpen) closeOutline()
+  else openOutline()
 }
 
 /* ── 消息入口 ───────────────────────────────────────────────── */
@@ -560,6 +638,29 @@ window.addEventListener('message', (event) => {
   }
 })
 
+el.outline.addEventListener('click', () => toggleOutline())
+el.outlineList.addEventListener('click', (event) => {
+  const target = event.target instanceof Element ? event.target.closest('.outline-item') : null
+  if (!target) return
+  const entry = state.outlineEntries[Number(target.dataset.index)]
+  closeOutline()
+  if (entry && typeof entry.element?.scrollIntoView === 'function') {
+    entry.element.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
+})
+// 点到大纲外面就收起（按钮与面板内部不算）
+document.addEventListener(
+  'pointerdown',
+  (event) => {
+    if (!state.outlineOpen) return
+    const target = event.target
+    if (target instanceof Node && (el.outline.contains(target) || el.outlinePanel.contains(target))) return
+    closeOutline()
+  },
+  true,
+)
+window.addEventListener('resize', closeOutline)
+
 el.save.addEventListener('click', () => requestSave())
 
 // 点按钮会抢焦点、把编辑器选区清掉，所以按下时就阻止默认行为，保住选区。
@@ -592,6 +693,10 @@ document.addEventListener(
 )
 
 document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') {
+    closeOutline()
+    return
+  }
   if (!(event.metaKey || event.ctrlKey)) return
   const key = event.key.toLowerCase()
 
