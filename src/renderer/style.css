@@ -379,6 +379,69 @@ i.icon {
   margin: 16mm;
 }
 
+.outline-panel {
+  position: fixed;
+  z-index: 10000;
+  width: min(320px, calc(100vw - 16px));
+  max-height: min(60vh, 460px);
+  display: flex;
+  flex-direction: column;
+  background: var(--float-bg-color, #fff);
+  border: 1px solid var(--float-border-color, rgb(0 0 0 / 10%));
+  border-radius: 8px;
+  box-shadow: var(--float-shadow, 0 6px 20px rgb(0 0 0 / 14%));
+  color: var(--editor-color, #333);
+  overflow: hidden;
+}
+
+.outline-panel[hidden] {
+  display: none;
+}
+
+.outline-head {
+  flex: none;
+  padding: 8px 12px 4px;
+  font-size: 11px;
+  color: var(--editor-color-50, #888);
+  user-select: none;
+}
+
+.outline-list {
+  overflow-y: auto;
+  padding: 2px 4px 6px;
+}
+
+.outline-item {
+  display: block;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.4;
+  padding: 6px 10px;
+  border-radius: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.outline-item:hover,
+.outline-item:focus-visible {
+  background: var(--float-hover-color, rgb(0 0 0 / 6%));
+  color: var(--mt-accent);
+  outline: none;
+}
+
+.outline-empty {
+  padding: 8px 12px;
+  font-size: 12px;
+  color: var(--editor-color-50, #888);
+}
+
 @media print {
   html,
   body {
@@ -389,7 +452,8 @@ i.icon {
   }
 
   #bar,
-  #banner {
+  #banner,
+  .outline-panel {
     display: none !important;
   }
 
